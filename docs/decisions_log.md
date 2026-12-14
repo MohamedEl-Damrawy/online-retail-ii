@@ -58,14 +58,15 @@ Cancellation behaviour is allowed as a feature because it is known before the cu
 - All preprocessing (scalers, feature selectors) sits inside pipelines and is fitted per fold on that fold's training data only.
 - Classification is tuned on Average Precision; regression on MAE.
 - Only four folds are used: the two-year span plus the purge rule leave too few matured snapshots for earlier folds to be informative.
+- CV scores are reported as the mean across folds with the fold standard deviation.
 
 ## 7. Models and selection
 
-- Classification: DummyClassifier (prior), Logistic Regression, Decision Tree, Random Forest, HistGradientBoosting, plus recency, frequency, 180-day and lifetime Monetary, simple RFM, and always-positive/always-negative rules.
-- Regression: DummyRegressor (mean and median), zero prediction, Ridge, Decision Tree, Random Forest, HistGradientBoosting.
+- Classification: DummyClassifier (prior), Logistic Regression, Decision Tree classifier, Random Forest classifier, HistGradientBoosting classifier, plus recency, frequency, 180-day and lifetime Monetary, simple RFM, and always-positive/always-negative rules.
+- Regression: DummyRegressor (mean and median), zero prediction, Ridge, Decision Tree regressor, Random Forest regressor, HistGradientBoosting regressor.
 - Hyperparameter tuning via GridSearchCV / RandomizedSearchCV over the temporal folds, with modest search spaces.
 - Final selection on the `2011-06-01` validation snapshot: highest validation Average Precision for classification, lowest validation MAE for regression.
-- Selected: **HistGradientBoosting** (validation AP 0.786) for classification and **Ridge** (validation MAE £415.8) for regression. Logistic Regression is a near-tie (0.780) and better calibrated, and is reported as the interpretable alternative.
+- Selected: the **HistGradientBoosting classifier** (validation AP 0.786) and the **Ridge regressor** (validation MAE £415.8). Logistic Regression is a near-tie (0.780) and better calibrated, and is reported as the interpretable alternative.
 - The classification threshold is chosen on validation F1 (0.34) and applied once to test.
 - PR-AUC is `average_precision_score` (step-wise Average Precision, not trapezoidal integration).
 

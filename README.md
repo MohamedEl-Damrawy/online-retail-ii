@@ -85,16 +85,17 @@ Most feature means are stable between training and test. The exception is `tenur
 
 ### 5. Temporal cross-validation
 
-All tuning uses an expanding-window, purged split built from the snapshot cutoffs. For each fold, training uses only snapshots whose 90-day target window matured before the fold's validation cutoff. Preprocessing is fitted inside each fold through Scikit-learn pipelines. There are four folds (validation cutoffs 2010-12-01 to 2011-03-01); the two-year span and purging rule do not support more.
+All tuning uses an expanding-window, purged split built from the snapshot cutoffs. For each fold, training uses only snapshots whose 90-day target window matured before the fold's validation cutoff. Preprocessing is fitted inside each fold through Scikit-learn pipelines. There are four folds (validation cutoffs 2010-12-01 to 2011-03-01); the two-year span and purging rule do not support more. Reported CV scores are the mean across the four folds, with the fold standard deviation shown after ±.
 
 ### 6. Models, tuning and selection
 
-- **Classification compared:** DummyClassifier (prior), Logistic Regression, Decision Tree, Random Forest, HistGradientBoosting.
-- **Regression compared:** DummyRegressor (mean), DummyRegressor (median), zero prediction, Ridge, Decision Tree, Random Forest, HistGradientBoosting.
+- **Classification compared:** DummyClassifier (prior), Logistic Regression, Decision Tree classifier, Random Forest classifier, HistGradientBoosting classifier.
+- **Regression compared:** DummyRegressor (mean), DummyRegressor (median), zero prediction, Ridge, Decision Tree regressor, Random Forest regressor, HistGradientBoosting regressor.
 - **Business baselines:** recency rule, frequency, 180-day Monetary, lifetime Monetary, simple RFM (180-day and lifetime), always-positive and always-negative rules.
 - **Tuning:** GridSearchCV / RandomizedSearchCV over the temporal folds. Classification is tuned on Average Precision; regression on MAE. Hyperparameter ranges are modest and practical.
 - **Final selection:** on the 2011-06-01 validation snapshot. The classification threshold is chosen on validation F1, then applied once to the test set.
 - **PR-AUC** is Scikit-learn `average_precision_score` (step-wise Average Precision, not trapezoidal integration).
+- **Scikit-learn version:** the installed and pinned version is 1.10.0. In this version Logistic Regression uses `alpha` instead of the deprecated `C` (`alpha = 1/C`); the selected model uses `alpha=100.0`, `class_weight="balanced"`, `max_iter=3000` and `StandardScaler`.
 
 The test set was already inspected in an earlier audit, so it is a locked reference point rather than a pristine hold-out. Every new choice was made on CV and validation; test is reported once.
 
@@ -102,18 +103,18 @@ The test set was already inspected in an earlier audit, so it is a locked refere
 
 ### Temporal CV (model selection)
 
-| Task | Model | CV score | Best key parameters |
+| Task | Model | CV mean ± std | Best key parameters |
 |---|---|---:|---|
-| Classification (AP) | Logistic Regression | 0.712 | `alpha`=100, `class_weight`=balanced |
-| Classification (AP) | Decision Tree | 0.681 | `max_depth`=5, balanced |
-| Classification (AP) | Random Forest | 0.712 | `max_depth`=10, `min_samples_leaf`=25 |
-| Classification (AP) | HistGradientBoosting | 0.714 | `max_iter`=100, `lr`=0.03, `l2`=1.0 |
-| Regression (MAE) | Ridge | £536.60 | `alpha`=300, RobustScaler |
-| Regression (MAE) | Decision Tree | £524.86 | `max_depth`=5 |
-| Regression (MAE) | Random Forest | £512.69 | `max_depth`=10, `min_samples_leaf`=5 |
-| Regression (MAE) | HistGradientBoosting | £528.43 | `max_iter`=200, `lr`=0.03, leaves=15 |
+| Classification (AP) | Logistic Regression | 0.712 ± 0.014 | `alpha`=100, `class_weight`=balanced |
+| Classification (AP) | Decision Tree classifier | 0.680 ± 0.019 | `max_depth`=5, balanced |
+| Classification (AP) | Random Forest classifier | 0.712 ± 0.018 | `max_depth`=10, `min_samples_leaf`=25 |
+| Classification (AP) | HistGradientBoosting classifier | 0.714 ± 0.016 | `max_iter`=100, `lr`=0.03, `l2`=1.0 |
+| Regression (MAE) | Ridge | £536.60 ± £57.49 | `alpha`=300, RobustScaler |
+| Regression (MAE) | Decision Tree regressor | £524.86 ± £59.34 | `max_depth`=5 |
+| Regression (MAE) | Random Forest regressor | £512.69 ± £54.40 | `max_depth`=10, `min_samples_leaf`=5 |
+| Regression (MAE) | HistGradientBoosting regressor | £528.43 ± £85.14 | `max_iter`=200, `lr`=0.03, leaves=15 |
 
-CV MAE is higher than validation MAE because the earliest folds are small and noisy.
+The classification fold standard deviations are small (0.014–0.019 AP), but the regression folds are noisy (£54–£85 MAE). CV MAE is higher than validation MAE because the earliest folds are small and noisy.
 
 ### Classification — validation (prevalence 0.500)
 
@@ -122,9 +123,9 @@ CV MAE is higher than validation MAE because the earliest folds are small and no
 | Recency rule | 0.660 | 0.624 | — | — | 0.67 | 1.34 | 45.7% |
 | Dummy (prior) | 0.500 | 0.500 | 0.000 | 0.250 | 0.50 | 1.00 | 20.9% |
 | Logistic Regression | 0.753 | 0.780 | 0.666 | 0.200 | 0.865 | 1.73 | 66.5% |
-| Decision Tree | 0.746 | 0.761 | 0.669 | 0.201 | 0.874 | 1.75 | 67.7% |
-| Random Forest | 0.757 | 0.785 | 0.658 | 0.198 | 0.865 | 1.73 | 68.0% |
-| HistGradientBoosting | 0.758 | **0.786** | 0.639 | 0.199 | 0.867 | 1.73 | 67.6% |
+| Decision Tree classifier | 0.746 | 0.761 | 0.669 | 0.201 | 0.874 | 1.75 | 67.7% |
+| Random Forest classifier | 0.757 | 0.785 | 0.657 | 0.198 | 0.865 | 1.73 | 68.0% |
+| HistGradientBoosting classifier | 0.758 | **0.786** | 0.639 | 0.199 | 0.867 | 1.73 | 67.6% |
 | Monetary (lifetime) | 0.73 | 0.74 | — | — | 0.82 | 1.64 | 72.3% |
 | Monetary (180-day) | 0.73 | 0.73 | — | — | 0.81 | 1.61 | 71.0% |
 | RFM (lifetime) | 0.76 | 0.78 | — | — | 0.85 | 1.71 | 68.3% |
@@ -133,12 +134,12 @@ CV MAE is higher than validation MAE because the earliest folds are small and no
 
 | Model | ROC-AUC | AP | F1@0.5 | Brier | Precision@20% | Lift@20% | Captured Revenue@20% |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Recency rule | 0.660 | 0.733 | — | — | 0.77 | 1.25 | 50.1% |
+| Recency rule | 0.656 | 0.733 | — | — | 0.77 | 1.25 | 50.1% |
 | Dummy (prior) | 0.500 | 0.618 | 0.000 | 0.256 | 0.63 | 1.02 | 19.4% |
 | Logistic Regression | **0.737** | **0.830** | 0.686 | 0.205 | 0.905 | 1.47 | 62.8% |
-| Decision Tree | 0.718 | 0.805 | 0.679 | 0.217 | 0.908 | 1.47 | 63.0% |
-| Random Forest | 0.734 | 0.829 | 0.653 | 0.212 | 0.917 | 1.49 | 63.5% |
-| HistGradientBoosting | 0.736 | 0.829 | 0.635 | 0.217 | 0.916 | 1.48 | 63.4% |
+| Decision Tree classifier | 0.718 | 0.805 | 0.679 | 0.217 | 0.908 | 1.47 | 62.9% |
+| Random Forest classifier | 0.733 | 0.829 | 0.653 | 0.212 | 0.917 | 1.49 | 63.4% |
+| HistGradientBoosting classifier | 0.737 | 0.829 | 0.635 | 0.217 | 0.916 | 1.48 | 63.4% |
 | Monetary (lifetime) | 0.72 | 0.81 | — | — | 0.89 | 1.43 | 68.5% |
 | Monetary (180-day) | 0.70 | 0.79 | — | — | 0.86 | 1.40 | 66.3% |
 | RFM (lifetime) | 0.74 | 0.83 | — | — | 0.91 | 1.47 | 63.8% |
@@ -149,37 +150,39 @@ Operating point on test:
 
 | Rule | Precision | Recall | F1 | Predicted positive |
 |---|---:|---:|---:|---:|
-| HistGradientBoosting @ 0.50 | 0.82 | 0.52 | 0.64 | 1,076 |
-| HistGradientBoosting @ 0.34 (validation-selected) | 0.71 | 0.80 | 0.75 | 1,948 |
+| HistGradientBoosting classifier @ 0.50 | 0.82 | 0.52 | 0.64 | 1,076 |
+| HistGradientBoosting classifier @ 0.34 (validation-selected) | 0.71 | 0.80 | 0.75 | 1,948 |
 | Always positive | 0.62 | 1.00 | 0.76 | 2,783 |
 
-On this seasonal test period, the always-positive rule's F1 (0.764) is slightly higher than the tuned model's (0.75). The model's value is ranking, not a threshold decision.
+On this seasonal test period, the always-positive rule's F1 (0.764) is slightly higher than the tuned classifier's (0.75). The model's value is ranking, not a threshold decision.
 
 ### Regression — validation
 
-| Model | MAE (£) | RMSE (£) | R² | Captured Revenue@20% |
+In the regression tables, `Captured Revenue@20%` ranks customers by each regressor's predicted spend. This is a different ranking from the classifier-probability ranking used above.
+
+| Model | MAE (£) | RMSE (£) | R² | Captured Revenue@20% (regressor ranking) |
 |---|---:|---:|---:|---:|
 | Dummy (mean) | 718.39 | 2,760.35 | −0.00 | — |
 | Dummy (median) | 575.05 | 2,819.40 | −0.04 | — |
 | Zero | 575.05 | 2,819.40 | −0.04 | — |
 | **Ridge** | **415.77** | **1,648.47** | **0.643** | 71% |
-| Random Forest | 419.47 | 1,680.22 | 0.629 | 71% |
-| HistGradientBoosting | 439.01 | 1,766.61 | 0.590 | 71% |
-| Decision Tree | 445.65 | 1,777.95 | 0.585 | 71% |
+| Random Forest regressor | 419.47 | 1,680.22 | 0.629 | 71% |
+| HistGradientBoosting regressor | 439.01 | 1,766.61 | 0.590 | 71% |
+| Decision Tree regressor | 445.65 | 1,777.95 | 0.585 | 71% |
 
 ### Regression — test
 
-| Model | MAE (£) | RMSE (£) | R² | Captured Revenue@20% |
+| Model | MAE (£) | RMSE (£) | R² | Captured Revenue@20% (regressor ranking) |
 |---|---:|---:|---:|---:|
 | Dummy (mean) | 916.16 | 4,413.33 | −0.007 | — |
 | Dummy (median) | 902.75 | 4,490.12 | −0.042 | — |
 | Zero | 902.75 | 4,490.12 | −0.042 | — |
-| Random Forest | 644.12 | 3,132.66 | 0.493 | 68% |
+| Random Forest regressor | 644.12 | 3,132.66 | 0.493 | 68% |
 | **Ridge** | **646.91** | **3,052.11** | **0.518** | 65% |
-| Decision Tree | 675.34 | 3,101.09 | 0.503 | 66% |
-| HistGradientBoosting | 689.51 | 3,538.25 | 0.353 | 66% |
+| Decision Tree regressor | 675.34 | 3,101.09 | 0.503 | 66% |
+| HistGradientBoosting regressor | 689.51 | 3,538.25 | 0.353 | 66% |
 
-**Selected regressor: Ridge** (best validation MAE, £415.8). On test it reduces MAE from £916 for the mean dummy to £647 and explains about 52% of the variance. Random Forest is marginally better on test MAE (£644) but worse on RMSE and R², so Ridge remains the more reliable and explainable choice.
+**Selected regressor: Ridge** (best validation MAE, £415.8). On test it reduces MAE from £916 for the mean dummy to £647 and explains about 52% of the variance. The Random Forest regressor is marginally better on test MAE (£644) but worse on RMSE and R², so Ridge remains the more reliable and explainable choice.
 
 Segment errors for the selected Ridge model on test:
 
@@ -194,21 +197,23 @@ Segment errors for the selected Ridge model on test:
 - **`log1p` target:** worse for every model. Ridge MAE rose to £840 (R² −34), and the tree models also degraded (RF £447, HGB £451). The plain-target models are kept.
 - **Two-stage hurdle** (classifier probability × conditional spend): validation MAE £419 / R² 0.66, test MAE £683 / R² 0.40. It is close on validation and worse on test than direct Ridge, so it is reported but not adopted; the added complexity is not justified.
 
-### Business ranking — Captured Revenue@20%
+### Business ranking — Captured Revenue@20% (classifiers and rules)
+
+Classifier rows rank by predicted repurchase probability; rule rows rank by a historical score. This table uses the classification target and future revenue, so it is not the regressor ranking shown above.
 
 | Ranking | Validation | Test |
 |---|---:|---:|
 | Lifetime Monetary | **72.3%** | **68.5%** |
 | 180-day Monetary | 71.0% | 66.3% |
 | RFM (lifetime) | 68.3% | 63.8% |
-| Random Forest | 68.1% | 63.5% |
-| HistGradientBoosting | 67.9% | 63.3% |
-| Logistic Regression | 66.5% | 62.8% |
-| Frequency | 67.0% | 62.1% |
+| Random Forest classifier | 68.0% | 63.4% |
+| HistGradientBoosting classifier | 67.6% | 63.4% |
+| Logistic Regression classifier | 66.5% | 62.8% |
+| Frequency | 67.4% | 62.1% |
 | Recency | 45.7% | 50.1% |
 | Dummy (prior) | 20.9% | 19.4% |
 
-The ML classifiers clearly beat the dummy and the recency rule, but they do **not** beat a plain historical Monetary ranking for revenue capture. The classifier has the higher precision@20% (it is better at spotting who will buy at all); Monetary is better at finding who will spend the most.
+The classifier models clearly beat the dummy and the recency rule, but they do **not** beat a plain historical Monetary ranking for revenue capture. The classifiers have the higher precision@20% (they are better at spotting who will buy at all); Monetary is better at finding who will spend the most.
 
 ### Feature insights
 
@@ -218,9 +223,9 @@ The ML classifiers clearly beat the dummy and the recency rule, but they do **no
 
 ## Selected models and recommendation
 
-- **Repurchase prediction (Objective A):** HistGradientBoosting by validation AP, with Logistic Regression as the interpretable near-tie. Useful as a probability / ranking score.
-- **Spending estimation (Objective B):** Ridge by validation MAE. Useful for planning, but individual errors for high spenders are large.
-- **Revenue targeting:** a simple **lifetime Monetary ranking is the strongest and simplest option**. The ML models add complexity without improving top-20% revenue capture, so the baseline is recommended for this specific objective.
+- **Repurchase prediction (Objective A):** the HistGradientBoosting classifier by validation AP, with Logistic Regression as the interpretable near-tie. Useful as a probability / ranking score.
+- **Spending estimation (Objective B):** the Ridge regressor by validation MAE. Useful for planning, but individual errors for high spenders are large.
+- **Revenue targeting:** a simple **lifetime Monetary ranking is the strongest and simplest option**. The classifier models add complexity without improving top-20% revenue capture, so the baseline is recommended for this specific objective.
 
 ## Figures
 
@@ -246,7 +251,7 @@ Additional figures are in `reports/figures/`.
 
 ## Reproducibility
 
-The project uses Python 3.12 and the pinned packages in `requirements.txt`. No extra algorithm libraries are required; everything uses Scikit-learn.
+The project uses Python 3.12 and the pinned packages in `requirements.txt`, including Scikit-learn 1.10.0. No extra algorithm libraries are required; everything uses Scikit-learn.
 
 ### Windows
 
