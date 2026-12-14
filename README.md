@@ -7,13 +7,13 @@ The project predicts:
 1. Whether a customer will make another purchase in the next 90 days.
 2. How much that customer will spend in the next 90 days.
 
-The work is intentionally kept inside one readable notebook: data inspection, cleaning, EDA, feature engineering, leakage-safe time splitting, model comparison and business interpretation.
+The work is intentionally kept inside one readable notebook: data inspection, cleaning, EDA, seasonality, feature engineering, leakage-safe time splitting, temporal cross-validation, model tuning and comparison, business-ranking baselines and honest interpretation.
 
 ## Business problem
 
 The retailer earns most of its revenue from repeat customers, but it cannot tell which customers are likely to return or how much they are likely to spend. A reliable 90-day view would help the business prioritise retention campaigns and plan expected revenue.
 
-The analysis is a baseline, not a production system. It uses transaction history only and avoids marketing, margin, inventory and external seasonality data.
+The analysis uses transaction history only and avoids marketing, margin, inventory and external seasonality data. It is a reproducible baseline, not a production system.
 
 ## Dataset
 
@@ -24,8 +24,6 @@ The analysis is a baseline, not a production system. It uses transaction history
 - **Customers:** 5,852 with a known Customer ID
 - **Products:** 4,894 product StockCodes
 - **Countries:** 43
-
-The dataset contains invoice lines, product codes, descriptions, quantities, prices, timestamps, customer IDs and countries. It includes cancellations, returns, missing customer IDs and non-product charges.
 
 ## Repository structure
 
@@ -73,73 +71,156 @@ The split is chronological and purged:
 
 | Split | Cutoff(s) | Rows | Repurchase rate |
 |---|---|---:|---:|
-| Training | 2010-06-01 to 2011-03-01 (10 monthly snapshots) | 30,673 | 47.9% |
+| Training | 2010-06-01 to 2011-03-01 (10 monthly snapshots) | 30,673 | 47.8% |
 | Validation | 2011-06-01 | 2,658 | 50.0% |
 | Test | 2011-09-10 | 2,783 | 61.8% |
 
-Snapshots at 2011-04-01, 2011-05-01, 2011-07-01, 2011-08-01 and 2011-09-01 were purged because their target windows crossed the validation or test boundary. Features use only transactions before each cutoff. Targets use only the following 90 days.
+Snapshots at 2011-04-01, 2011-05-01, 2011-07-01, 2011-08-01 and 2011-09-01 were purged because their target windows crossed the validation or test boundary. Features use only transactions before each cutoff; targets use only the following 90 days. The notebook contains 18 explicit leakage checks covering feature dates, target dates, split boundaries, lookback support and feature-column exclusions. All pass.
 
-The notebook contains 18 explicit leakage checks covering feature dates, target dates, split boundaries, lookback support and feature-column exclusions. All pass.
+### 4. Seasonality and distribution shift
 
-### 4. Models compared
+Repurchase rates range from about 38% to 62% across snapshots, with December–February lows and September highs. The test snapshot (September 2011) has 61.8%, matching the prior-year September window (62.0%), so the higher test base rate is expected seasonality rather than an anomaly. It still means Average Precision and F1 must be read next to the base rate.
 
-- **Classification:** recency business rule, DummyClassifier, Logistic Regression, Random Forest, HistGradientBoosting.
-- **Regression:** DummyRegressor, Ridge, Random Forest, HistGradientBoosting.
+Most feature means are stable between training and test. The exception is `tenure_days`, about twice as high in test (~403 vs ~193 days), because early snapshots are left-censored at the start of the dataset. This covariate shift is a real limitation.
 
-Scaling is applied inside Scikit-learn pipelines and fitted on training data only. Model selection uses validation results only. The classification threshold is selected on validation by maximising F1, then applied once to the test set.
+### 5. Temporal cross-validation
+
+All tuning uses an expanding-window, purged split built from the snapshot cutoffs. For each fold, training uses only snapshots whose 90-day target window matured before the fold's validation cutoff. Preprocessing is fitted inside each fold through Scikit-learn pipelines. There are four folds (validation cutoffs 2010-12-01 to 2011-03-01); the two-year span and purging rule do not support more.
+
+### 6. Models, tuning and selection
+
+- **Classification compared:** DummyClassifier (prior), Logistic Regression, Decision Tree, Random Forest, HistGradientBoosting.
+- **Regression compared:** DummyRegressor (mean), DummyRegressor (median), zero prediction, Ridge, Decision Tree, Random Forest, HistGradientBoosting.
+- **Business baselines:** recency rule, frequency, 180-day Monetary, lifetime Monetary, simple RFM (180-day and lifetime), always-positive and always-negative rules.
+- **Tuning:** GridSearchCV / RandomizedSearchCV over the temporal folds. Classification is tuned on Average Precision; regression on MAE. Hyperparameter ranges are modest and practical.
+- **Final selection:** on the 2011-06-01 validation snapshot. The classification threshold is chosen on validation F1, then applied once to the test set.
+- **PR-AUC** is Scikit-learn `average_precision_score` (step-wise Average Precision, not trapezoidal integration).
+
+The test set was already inspected in an earlier audit, so it is a locked reference point rather than a pristine hold-out. Every new choice was made on CV and validation; test is reported once.
 
 ## Results
 
-### Classification — validation (model selection)
+### Temporal CV (model selection)
 
-| Model | ROC-AUC | PR-AUC | F1@0.5 | Brier | Precision@20% | Lift@20% | Captured Revenue@20% |
+| Task | Model | CV score | Best key parameters |
+|---|---|---:|---|
+| Classification (AP) | Logistic Regression | 0.712 | `alpha`=100, `class_weight`=balanced |
+| Classification (AP) | Decision Tree | 0.681 | `max_depth`=5, balanced |
+| Classification (AP) | Random Forest | 0.712 | `max_depth`=10, `min_samples_leaf`=25 |
+| Classification (AP) | HistGradientBoosting | 0.714 | `max_iter`=100, `lr`=0.03, `l2`=1.0 |
+| Regression (MAE) | Ridge | £536.60 | `alpha`=300, RobustScaler |
+| Regression (MAE) | Decision Tree | £524.86 | `max_depth`=5 |
+| Regression (MAE) | Random Forest | £512.69 | `max_depth`=10, `min_samples_leaf`=5 |
+| Regression (MAE) | HistGradientBoosting | £528.43 | `max_iter`=200, `lr`=0.03, leaves=15 |
+
+CV MAE is higher than validation MAE because the earliest folds are small and noisy.
+
+### Classification — validation (prevalence 0.500)
+
+| Model | ROC-AUC | AP | F1@0.5 | Brier | Precision@20% | Lift@20% | Captured Revenue@20% |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Recency rule | 0.660 | 0.624 | 0.67* | — | 0.67 | 1.34 | 45.7% |
+| Recency rule | 0.660 | 0.624 | — | — | 0.67 | 1.34 | 45.7% |
 | Dummy (prior) | 0.500 | 0.500 | 0.000 | 0.250 | 0.50 | 1.00 | 20.9% |
-| Logistic Regression | **0.754** | **0.780** | 0.653 | 0.200 | 0.86 | 1.73 | 66.5% |
-| Random Forest | 0.741 | 0.774 | 0.64 | 0.203 | 0.89 | 1.78 | 68% |
-| HistGradientBoosting | 0.735 | 0.770 | 0.62 | 0.205 | 0.86 | 1.72 | 68% |
+| Logistic Regression | 0.753 | 0.780 | 0.666 | 0.200 | 0.865 | 1.73 | 66.5% |
+| Decision Tree | 0.746 | 0.761 | 0.669 | 0.201 | 0.874 | 1.75 | 67.7% |
+| Random Forest | 0.757 | 0.785 | 0.658 | 0.198 | 0.865 | 1.73 | 68.0% |
+| HistGradientBoosting | 0.758 | **0.786** | 0.639 | 0.199 | 0.867 | 1.73 | 67.6% |
+| Monetary (lifetime) | 0.73 | 0.74 | — | — | 0.82 | 1.64 | 72.3% |
+| Monetary (180-day) | 0.73 | 0.73 | — | — | 0.81 | 1.61 | 71.0% |
+| RFM (lifetime) | 0.76 | 0.78 | — | — | 0.85 | 1.71 | 68.3% |
 
-\* The recency rule's F1 uses its fixed rule (recency ≤ 90 days), not a 0.5 probability threshold. Brier is not defined for the rule because its score is not a probability. The dummy has constant scores, so its top-20% group is arbitrary.
+### Classification — test (prevalence 0.618)
 
-### Classification — final test (2,783 customers)
-
-| Model | ROC-AUC | PR-AUC | F1@0.5 | Brier | Precision@20% | Lift@20% | Captured Revenue@20% |
+| Model | ROC-AUC | AP | F1@0.5 | Brier | Precision@20% | Lift@20% | Captured Revenue@20% |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Recency rule | 0.656 | 0.733 | 0.725* | — | 0.77 | 1.25 | 50.1% |
+| Recency rule | 0.660 | 0.733 | — | — | 0.77 | 1.25 | 50.1% |
 | Dummy (prior) | 0.500 | 0.618 | 0.000 | 0.256 | 0.63 | 1.02 | 19.4% |
-| Logistic Regression | **0.737** | **0.830** | 0.68 | 0.209 | 0.91 | 1.47 | **62.9%** |
-| Random Forest | 0.712 | 0.817 | 0.65 | 0.220 | 0.91 | 1.46 | 63.0% |
-| HistGradientBoosting | 0.721 | 0.820 | 0.63 | 0.224 | 0.91 | 1.47 | 63.1% |
+| Logistic Regression | **0.737** | **0.830** | 0.686 | 0.205 | 0.905 | 1.47 | 62.8% |
+| Decision Tree | 0.718 | 0.805 | 0.679 | 0.217 | 0.908 | 1.47 | 63.0% |
+| Random Forest | 0.734 | 0.829 | 0.653 | 0.212 | 0.917 | 1.49 | 63.5% |
+| HistGradientBoosting | 0.736 | 0.829 | 0.635 | 0.217 | 0.916 | 1.48 | 63.4% |
+| Monetary (lifetime) | 0.72 | 0.81 | — | — | 0.89 | 1.43 | 68.5% |
+| Monetary (180-day) | 0.70 | 0.79 | — | — | 0.86 | 1.40 | 66.3% |
+| RFM (lifetime) | 0.74 | 0.83 | — | — | 0.91 | 1.47 | 63.8% |
 
-The selected classifier is Logistic Regression. At the validation-selected threshold of **0.37**, test precision is **0.720**, recall is **0.769** and F1 is **0.743**. The Brier score is **0.209**.
+**Selected classifier: HistGradientBoosting** (best validation AP, 0.786). Logistic Regression is essentially tied (0.780) and better calibrated, so it is the more interpretable alternative.
 
-### Regression — validation (model selection)
+Operating point on test:
 
-| Model | MAE (£) | RMSE (£) | R² |
+| Rule | Precision | Recall | F1 | Predicted positive |
+|---|---:|---:|---:|---:|
+| HistGradientBoosting @ 0.50 | 0.82 | 0.52 | 0.64 | 1,076 |
+| HistGradientBoosting @ 0.34 (validation-selected) | 0.71 | 0.80 | 0.75 | 1,948 |
+| Always positive | 0.62 | 1.00 | 0.76 | 2,783 |
+
+On this seasonal test period, the always-positive rule's F1 (0.764) is slightly higher than the tuned model's (0.75). The model's value is ranking, not a threshold decision.
+
+### Regression — validation
+
+| Model | MAE (£) | RMSE (£) | R² | Captured Revenue@20% |
+|---|---:|---:|---:|---:|
+| Dummy (mean) | 718.39 | 2,760.35 | −0.00 | — |
+| Dummy (median) | 575.05 | 2,819.40 | −0.04 | — |
+| Zero | 575.05 | 2,819.40 | −0.04 | — |
+| **Ridge** | **415.77** | **1,648.47** | **0.643** | 71% |
+| Random Forest | 419.47 | 1,680.22 | 0.629 | 71% |
+| HistGradientBoosting | 439.01 | 1,766.61 | 0.590 | 71% |
+| Decision Tree | 445.65 | 1,777.95 | 0.585 | 71% |
+
+### Regression — test
+
+| Model | MAE (£) | RMSE (£) | R² | Captured Revenue@20% |
+|---|---:|---:|---:|---:|
+| Dummy (mean) | 916.16 | 4,413.33 | −0.007 | — |
+| Dummy (median) | 902.75 | 4,490.12 | −0.042 | — |
+| Zero | 902.75 | 4,490.12 | −0.042 | — |
+| Random Forest | 644.12 | 3,132.66 | 0.493 | 68% |
+| **Ridge** | **646.91** | **3,052.11** | **0.518** | 65% |
+| Decision Tree | 675.34 | 3,101.09 | 0.503 | 66% |
+| HistGradientBoosting | 689.51 | 3,538.25 | 0.353 | 66% |
+
+**Selected regressor: Ridge** (best validation MAE, £415.8). On test it reduces MAE from £916 for the mean dummy to £647 and explains about 52% of the variance. Random Forest is marginally better on test MAE (£644) but worse on RMSE and R², so Ridge remains the more reliable and explainable choice.
+
+Segment errors for the selected Ridge model on test:
+
+| Segment | Customers | Mean actual (£) | MAE (£) |
 |---|---:|---:|---:|
-| Dummy (mean) | 718.39 | 2,760.35 | -0.00 |
-| Ridge | **418.25** | 1,648.34 | 0.643 |
-| Random Forest | 433.34 | 1,642.56 | 0.65 |
-| HistGradientBoosting | 431.99 | 1,755.88 | 0.60 |
+| Did not return | 1,064 | 0 | 181 |
+| Returned | 1,719 | 1,462 | 935 |
+| Top 5% actual spend | 140 | 9,714 | 6,178 |
 
-### Regression — final test
+### Target transformation and two-stage model
 
-| Model | MAE (£) | RMSE (£) | R² |
-|---|---:|---:|---:|
-| Dummy (mean) | 916.16 | 4,413.33 | -0.01 |
-| Ridge | **652.74** | 3,052.24 | **0.518** |
-| Random Forest | 658.12 | 3,086.02 | 0.51 |
-| HistGradientBoosting | 693.40 | 3,515.00 | 0.36 |
+- **`log1p` target:** worse for every model. Ridge MAE rose to £840 (R² −34), and the tree models also degraded (RF £447, HGB £451). The plain-target models are kept.
+- **Two-stage hurdle** (classifier probability × conditional spend): validation MAE £419 / R² 0.66, test MAE £683 / R² 0.40. It is close on validation and worse on test than direct Ridge, so it is reported but not adopted; the added complexity is not justified.
 
-Ridge is selected by validation MAE. It reduces test MAE from £916 for the mean baseline to £653 and explains about 52% of the variance in future spend. The error is £187 for customers who do not purchase again and £941 for customers who do, so the model is more useful for ranking spending potential than for precise individual forecasts.
+### Business ranking — Captured Revenue@20%
 
-### Business interpretation
+| Ranking | Validation | Test |
+|---|---:|---:|
+| Lifetime Monetary | **72.3%** | **68.5%** |
+| 180-day Monetary | 71.0% | 66.3% |
+| RFM (lifetime) | 68.3% | 63.8% |
+| Random Forest | 68.1% | 63.5% |
+| HistGradientBoosting | 67.9% | 63.3% |
+| Logistic Regression | 66.5% | 62.8% |
+| Frequency | 67.0% | 62.1% |
+| Recency | 45.7% | 50.1% |
+| Dummy (prior) | 20.9% | 19.4% |
 
-- Ranking by predicted repurchase probability captures **62.9%** of future revenue in the top 20% of customers, versus **50.1%** for the recency rule and about 20% for random targeting.
-- Ranking by predicted spend captures **65.3%** of future revenue in the top 20%.
-- Logistic Regression and the tree models capture similar revenue at 20%; Logistic Regression is selected because it has the best validation PR-AUC and is easier to explain.
-- The test period is the Q4 holiday season, so its repurchase rate (61.8%) is higher than validation (50.0%). Absolute test metrics are period-specific.
+The ML classifiers clearly beat the dummy and the recency rule, but they do **not** beat a plain historical Monetary ranking for revenue capture. The classifier has the higher precision@20% (it is better at spotting who will buy at all); Monetary is better at finding who will spend the most.
+
+### Feature insights
+
+- **Repurchase:** `active_months` dominates (correlation 0.40, Logistic coefficient 0.70, top permutation importance), followed by frequency (0.26), recency (−0.25) and unique products (0.24).
+- **Spending:** `monetary` dominates (correlation 0.79, Ridge coefficient 389), then total quantity (0.54), frequency (0.50) and cancelled invoices (0.34).
+- Several features are collinear (frequency, monetary, cancelled invoices, active months correlate 0.5–0.7). Regularisation handles this; dropping features did not give a reliable gain. A six-feature subset lowered Ridge's CV MAE but not its validation MAE, so the full set is kept.
+
+## Selected models and recommendation
+
+- **Repurchase prediction (Objective A):** HistGradientBoosting by validation AP, with Logistic Regression as the interpretable near-tie. Useful as a probability / ranking score.
+- **Spending estimation (Objective B):** Ridge by validation MAE. Useful for planning, but individual errors for high spenders are large.
+- **Revenue targeting:** a simple **lifetime Monetary ranking is the strongest and simplest option**. The ML models add complexity without improving top-20% revenue capture, so the baseline is recommended for this specific objective.
 
 ## Figures
 
@@ -147,15 +228,25 @@ Ridge is selected by validation MAE. It reduces test MAE from £916 for the mean
 
 ![Customer spend, order value and order frequency](reports/figures/customer_distributions.png)
 
+![Repurchase rate and mean future revenue by snapshot cutoff](reports/figures/seasonality_by_cutoff.png)
+
 ![Classification ROC, precision-recall and threshold curves](reports/figures/classification_curves.png)
 
+![Classification calibration on validation](reports/figures/classification_calibration.png)
+
 ![Cumulative future revenue captured by top-ranked customers](reports/figures/top20_revenue_capture.png)
+
+![Regression predicted-vs-actual and residual distribution](reports/figures/regression_diagnostics.png)
+
+![Regression residuals vs prediction and error by spend quintile](reports/figures/regression_residuals.png)
+
+![Permutation feature importance for classification and regression](reports/figures/feature_importance.png)
 
 Additional figures are in `reports/figures/`.
 
 ## Reproducibility
 
-The project uses Python 3.12 and the pinned packages in `requirements.txt`.
+The project uses Python 3.12 and the pinned packages in `requirements.txt`. No extra algorithm libraries are required; everything uses Scikit-learn.
 
 ### Windows
 
@@ -183,18 +274,21 @@ jupyter nbconvert --to notebook --execute --inplace \
   notebooks/main.ipynb
 ```
 
-The notebook loads the Excel workbook, rebuilds the snapshots, trains the models and regenerates the figures. It takes a few minutes on a normal laptop.
+The notebook loads the Excel workbook, rebuilds the snapshots, tunes the models and regenerates the figures. With tuning included it takes roughly 5–10 minutes on a normal laptop.
 
 ## Limitations
 
-- The dataset covers two years, so customer tenure is left-censored at December 2009.
-- About 23% of transaction lines have no Customer ID; they are used for descriptive revenue analysis but not customer-level modeling.
-- Cancellations and returns are excluded from the gross revenue targets.
-- Features are simple customer-level aggregates; product mix, margin, marketing contacts and external seasonality are not included.
-- The test period is the Q4 holiday season, so its repurchase rate and absolute metrics differ from validation.
-- No extensive hyperparameter tuning or probability calibration was performed. The goal is a clear, reproducible baseline that can be extended later.
+- The test set was already inspected in an earlier audit, so it is a locked reference point rather than a pristine hold-out.
+- The test period is a single Q4 snapshot whose repurchase rate matches the prior-year September window; results should not be assumed to generalise to every quarter.
+- Tenure is roughly twice as large in test as in training because early snapshots are left-censored.
+- The dataset covers about two years, so long-term customer behaviour is not observed.
+- About 23% of transaction lines have no Customer ID; they are used for descriptive revenue totals but not customer-level modeling.
+- Cancellations and returns are excluded from the gross revenue targets; margin, marketing cost and contact fatigue are not modelled.
+- The targets are gross revenue, so threshold choice should reflect campaign cost and capacity, not just F1.
+- Hyperparameter search is intentionally modest; the few CV folds mean small model differences are not statistically meaningful.
+- No probability calibration layer is applied; calibration is diagnosed but not corrected.
 
 ## Documentation
 
 - [`docs/problem_statement.md`](docs/problem_statement.md) — business context, objectives and evaluation design.
-- [`docs/decisions_log.md`](docs/decisions_log.md) — cleaning, target, split and modeling decisions.
+- [`docs/decisions_log.md`](docs/decisions_log.md) — cleaning, target, split, tuning and modeling decisions.

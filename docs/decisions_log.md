@@ -51,17 +51,44 @@ Features are customer-level aggregates from the lookback and prior history:
 
 Cancellation behaviour is allowed as a feature because it is known before the cutoff. It is not part of the revenue target.
 
-## 6. Models and selection
+## 6. Temporal cross-validation
 
-- Classification: recency business rule, DummyClassifier, Logistic Regression, Random Forest, HistGradientBoosting.
-- Regression: DummyRegressor, Ridge, Random Forest, HistGradientBoosting.
-- Scaling is applied inside Scikit-learn pipelines and fitted on training data only. There are no missing feature values, so no imputer is needed.
-- Model selection uses validation data only. Logistic Regression had the best validation PR-AUC; Ridge had the best validation MAE.
-- The classification threshold was selected on validation by maximising F1, then applied once to the test set.
-- The test set was not used to choose models, features or thresholds.
-- No extensive hyperparameter tuning was performed; the objective was a clear, reproducible baseline.
+- Four expanding-window folds with validation cutoffs `2010-12-01`, `2011-01-01`, `2011-02-01`, `2011-03-01`.
+- For each fold, training uses only snapshots whose 90-day target window ends on or before the fold's validation cutoff (purging). Validation uses exactly that cutoff's snapshot.
+- All preprocessing (scalers, feature selectors) sits inside pipelines and is fitted per fold on that fold's training data only.
+- Classification is tuned on Average Precision; regression on MAE.
+- Only four folds are used: the two-year span plus the purge rule leave too few matured snapshots for earlier folds to be informative.
 
-## 7. Deliberate exclusions
+## 7. Models and selection
+
+- Classification: DummyClassifier (prior), Logistic Regression, Decision Tree, Random Forest, HistGradientBoosting, plus recency, frequency, 180-day and lifetime Monetary, simple RFM, and always-positive/always-negative rules.
+- Regression: DummyRegressor (mean and median), zero prediction, Ridge, Decision Tree, Random Forest, HistGradientBoosting.
+- Hyperparameter tuning via GridSearchCV / RandomizedSearchCV over the temporal folds, with modest search spaces.
+- Final selection on the `2011-06-01` validation snapshot: highest validation Average Precision for classification, lowest validation MAE for regression.
+- Selected: **HistGradientBoosting** (validation AP 0.786) for classification and **Ridge** (validation MAE £415.8) for regression. Logistic Regression is a near-tie (0.780) and better calibrated, and is reported as the interpretable alternative.
+- The classification threshold is chosen on validation F1 (0.34) and applied once to test.
+- PR-AUC is `average_precision_score` (step-wise Average Precision, not trapezoidal integration).
+
+## 8. Target transformation and two-stage experiment
+
+- A `log1p` target was tested and rejected: it degraded MAE and R² for every model (Ridge R² fell to −34) because the inverse transform under-predicts the tail.
+- A two-stage hurdle model (classifier probability × conditional spend trained on positives) was tested. Validation MAE £419 / R² 0.66; test MAE £683 / R² 0.40. It did not beat direct Ridge, so direct regression is kept.
+
+## 9. Feature analysis
+
+- Permutation importance on validation plus standardised Logistic/Ridge coefficients.
+- Repurchase is driven by active months, frequency, recency and unique products; spending by monetary value, quantity and frequency.
+- Frequency, monetary, cancelled invoices and active months are collinear (0.5–0.7); regularisation handles this.
+- SelectKBest was tested inside temporal CV. It left classifier AP unchanged and lowered Ridge CV MAE (k=6) but not validation MAE, so the full feature set is kept.
+
+## 10. Evaluation caveats
+
+- The test set was inspected in a prior audit; it is a locked reference rather than a pristine hold-out. New choices were made on CV/validation only.
+- The test snapshot's repurchase rate (61.8%) matches the prior-year September window, so the higher test prevalence is seasonal. AP is always reported next to prevalence.
+- On test the always-positive rule's F1 (0.764) slightly exceeds the tuned model (0.75), and lifetime Monetary beats the classifiers on top-20% revenue capture. This is reported honestly rather than hidden.
+- Tenure shifts between training and test (left-censoring), a known limitation.
+
+## 11. Deliberate exclusions
 
 - No `src/` package, CLI, API, dashboard, CI/CD or deployment layer: the project is intentionally notebook-centric.
 - No customer segmentation or SHAP analysis: neither was necessary to answer the two prediction questions.
